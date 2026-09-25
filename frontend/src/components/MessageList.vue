@@ -225,14 +225,14 @@
               </div>
               <!-- 评论引用视频（aweType=700，文本+关联视频） -->
               <div v-else-if="isVideoComment(msg)" class="msg-share-card" @click="openVideoReference(msg)">
-                <div class="msg-share-comment" v-html="highlightText(msg.content)"></div>
+                <div class="msg-share-comment"><InlineMessageText :text="msg.content" :query="searchHighlight" /></div>
                 <div class="msg-share-card-inner msg-share-card-ref">
                   <span class="msg-share-card-ref-icon">▶</span>
                   <span class="msg-share-card-ref-text">引用的视频</span>
                 </div>
               </div>
               <!-- 文本消息 -->
-              <div v-else class="msg-bubble" v-html="highlightText(msg.content)"></div>
+              <div v-else class="msg-bubble"><InlineMessageText :text="msg.content" :query="searchHighlight" /></div>
               <div class="msg-time">
                 <span v-if="isRecalled(msg)" class="msg-recalled-tag">已撤回</span>
                 {{ formatTime(msg.timestamp) }}
@@ -257,6 +257,7 @@
 <script setup>
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { highlightText as _highlightText } from '@/lib/highlight'
+import InlineMessageText from './InlineMessageText.vue'
 import { resolveAvatarUrl } from '@/lib/media'
 import MessageLightbox from './MessageLightbox.vue'
 import {
