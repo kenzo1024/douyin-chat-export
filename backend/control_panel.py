@@ -1557,8 +1557,18 @@ async def _login_cleanup():
     _login_state["_pw"] = None
 
 
+def _login_headless():
+    """Desktop installations open a real window; servers retain remote login."""
+    mode = os.environ.get("LOGIN_BROWSER_MODE", "").strip().lower()
+    if mode == "local":
+        return False
+    if mode == "remote":
+        return True
+    return not (sys.platform in ("darwin", "win32") or bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")))
+
+
 async def _login_flow():
-    """In-container: open headless browser, screenshot the page for QR scanning."""
+    """Use a native window on desktop and screenshot login on headless servers."""
     try:
         from playwright.async_api import async_playwright
 
@@ -1568,7 +1578,7 @@ async def _login_flow():
 
         ctx = await pw.chromium.launch_persistent_context(
             _USER_DATA_DIR,
-            headless=True,
+            headless=_login_headless(),
             viewport={"width": 1400, "height": 900},
             locale="zh-CN",
             args=["--disable-blink-features=AutomationControlled"],
@@ -1581,7 +1591,7 @@ async def _login_flow():
 
         # Navigate to Douyin
         _login_state["message"] = "正在打开抖音..."
-        await page.goto("https://www.douyin.com/", wait_until="domcontentloaded")
+        await page.goto("https://www.douyin.com/", wait_until="commit", timeout=60000)
         await asyncio.sleep(2)
 
         # Check if already logged in
@@ -1594,7 +1604,7 @@ async def _login_flow():
 
         # Try to click login button
         _login_state["status"] = "waiting_scan"
-        _login_state["message"] = "正在获取二维码..."
+        _login_state["message"] = "正在获取二维码..." if _login_headless() else "请在弹出的独立浏览器中扫码或输入验证码"
         try:
             login_btn = await page.wait_for_selector(
                 'button:has-text("登录")', timeout=5000
@@ -1614,9 +1624,13 @@ async def _login_flow():
             _login_state["countdown"] = timeout_secs - i
 
             # Screenshot
-            png = await page.screenshot(type="png")
-            _login_state["screenshot"] = base64.b64encode(png).decode()
-            _login_state["message"] = f"请用抖音 APP 扫码 ({timeout_secs - i}s)"
+            if _login_headless():
+                png = await page.screenshot(type="png")
+                _login_state["screenshot"] = base64.b64encode(png).decode()
+                _login_state["message"] = f"请用抖音 APP 扫码 ({timeout_secs - i}s)"
+            else:
+                _login_state["screenshot"] = None
+                _login_state["message"] = f"请在独立浏览器窗口中完成登录 ({timeout_secs - i}s)"
 
             # Check login
             cookies = await ctx.cookies("https://www.douyin.com")

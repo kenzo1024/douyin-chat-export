@@ -1631,6 +1631,7 @@ async function checkLogin() {
 }
 
 async function startLogin() {
+  document.getElementById('loginScreenshot').style.display = 'none';
   document.getElementById('loginBtn').disabled = true;
   document.getElementById('loginCancelBtn').style.display = '';
   await fetch('/panel/api/login/start', { method: 'POST' });
@@ -1663,6 +1664,8 @@ async function pollLoginStatus() {
       if (d.screenshot) {
         document.getElementById('loginImg').src = 'data:image/png;base64,' + d.screenshot;
         document.getElementById('loginScreenshot').style.display = '';
+      } else {
+        document.getElementById('loginScreenshot').style.display = 'none';
       }
     } else if (d.status === 'logged_in') {
       setText(ls, 'completed'); ls.className = 'status status-completed';
