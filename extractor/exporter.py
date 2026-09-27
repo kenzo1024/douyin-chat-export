@@ -194,6 +194,9 @@ def _file_to_data_url(filepath: str) -> str | None:
             ".mpeg": "audio/mpeg",
             ".mp3": "audio/mpeg",
             ".wav": "audio/wav",
+            ".m4a": "audio/mp4",
+            ".mp4": "video/mp4",
+            ".ogg": "audio/ogg",
     }.get(ext)
     if not mime:
         mime, _ = mimetypes.guess_type(filepath)
@@ -307,7 +310,7 @@ def _resolve_message(msg, cj: dict | None, media_dir: str, embed_images: bool = 
         return _system_message_text(None, cj), 0, {"system": 1}
     if cj.get("tips") and not cj.get("resource_url"):
         return _system_message_text(None, cj), 0, {"system": 1}
-    if awe in {"500", "501", "507", "508", "510", "514", "516"}:
+    if awe in {"500", "501", "507", "508", "510", "514", "515", "516", "517", "520"}:
         msg_type = 2
         content = cj.get("display_name") or "[表情]"
     elif awe in {"2702", "2703", "2704"}:
@@ -334,7 +337,7 @@ def _resolve_message(msg, cj: dict | None, media_dir: str, embed_images: bool = 
     )
     if (
         voice_resource is not None
-        and voice_duration not in (None, "")
+        and (voice_duration not in (None, "") or cj.get("tkey") or cj.get("voice_wave") or as_object(voice_resource).get("is_voice") or (msg_type == 0 and _first_media_url(voice_resource)))
         and not has_video_payload
         and not is_image_payload
     ):
@@ -426,6 +429,96 @@ def _resolve_message(msg, cj: dict | None, media_dir: str, embed_images: bool = 
     return content, chatlab_type, stats
 
 
+def _first_media_url(value) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        return next((url for item in value if (url := _first_media_url(item))), "")
+    if isinstance(value, dict):
+        for key in ("url_list", "url", "uri", "resource_url"):
+            url = _first_media_url(value.get(key))
+            if url:
+                return url
+    return ""
+
+
+def _archived_media(msg, media_dir: str) -> str:
+    """Embed only files inside the archive, so exports remain portable/offline."""
+    local = _message_field(msg, "media_local_path")
+    if not isinstance(local, str) or not local:
+        return ""
+    root = os.path.realpath(media_dir)
+    full = os.path.realpath(os.path.join(root, local))
+    if os.path.commonpath([root, full]) != root:
+        return ""
+    return _file_to_data_url(full) or ""
+
+
+def _reply_snapshot(raw) -> dict:
+    ref = as_object(raw)
+    content = ref.get("content") or ""
+    payload = as_object(ref.get("content_json") or ref.get("refmsg_content"))
+    if not content:
+        content = payload.get("text") or payload.get("content_title") or payload.get("display_name") or ""
+    return {key: str(value) for key, value in {
+        "author": ref.get("nickname"), "content": content,
+    }.items() if value}
+
+
+def _build_presentation(msg, cj, media_dir: str, content: str, message_type: int, stats: dict) -> dict:
+    """Replay payload is independent of the analysis-oriented content/type policy."""
+    cj = cj or {}
+    result = {}
+    reply = _reply_snapshot(_message_field(msg, "ref_msg"))
+    if reply:
+        result["reply"] = reply
+    kind = ("audio" if stats.get("voice") else "video" if stats.get("video")
+            else "image" if stats.get("emoji") or stats.get("image") else None)
+    if kind:
+        source = _archived_media(msg, media_dir)
+        inline = cj.get("inline_pic")
+        if not source and kind == "image" and inline:
+            source = "data:image/webp;base64," + re.sub(r"\s+", "", str(inline))
+        resource = as_object(cj.get("resource_url"))
+        # Signed encrypted image URLs cannot be rendered by a normal <img>.
+        if not source and not (kind == "image" and resource.get("skey")):
+            source = (_first_media_url(cj.get("resource_url")) if kind == "audio" else "") or _message_field(msg, "media_url", "") or ""
+        media = {"kind": kind, "src": source, "label": "[图片]" if content.startswith("data:") else content}
+        duration = cj.get("duration", resource.get("duration"))
+        try:
+            seconds = float(duration) / (1000 if kind == "audio" else 1)
+            if seconds >= 0 and seconds != float('inf'):
+                media["duration"] = seconds
+        except (TypeError, ValueError):
+            pass
+        if kind == "video" and inline:
+            media["poster"] = "data:image/webp;base64," + re.sub(r"\s+", "", str(inline))
+        result["media"] = [media]
+
+    related = as_object(cj.get("related_share_video"))
+    aweme = as_object(cj.get("aweme_info"))
+    item_id = cj.get("itemId") or cj.get("item_id") or aweme.get("item_id") or related.get("itemId")
+    if item_id and not kind:
+        layout = as_object(as_object(cj.get("im_dynamic_patch")).get("raw_data"))
+        cover_info = as_object(cj.get("cover_info"))
+        cover = (_first_media_url(as_object(layout.get("top")).get("content"))
+                 or _first_media_url(cj.get("cover_url"))
+                 or _first_media_url(cover_info.get("resource_url"))
+                 or _first_media_url(cj.get("content_thumb"))
+                 or _first_media_url(cover_info) or _first_media_url(aweme.get("cover_url")))
+        share = {
+            "url": "https://www.douyin.com/video/" + urllib.parse.quote(str(item_id), safe=""),
+            "title": as_object(layout.get("top_bottom_top")).get("content") or cj.get("content_title") or cj.get("aweme_title") or "",
+            "author": as_object(layout.get("top_bottom_content_right")).get("content") or cj.get("content_name") or "",
+            "cover": (_archived_media(msg, media_dir) if str(_message_field(msg, "media_local_path") or "").lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")) else "") or cover,
+            "comment": cj.get("comment") or (cj.get("text") if related else "") or "",
+            "commentAuthor": cj.get("comment_user_name") or "",
+            "commentImage": _first_media_url(cj.get("comment_url")),
+        }
+        result["share"] = {key: str(value) for key, value in share.items() if value}
+    return result
+
+
 def _build_reply_to(ref_msg_raw) -> dict | None:
     """Build the ChatLab replyTo block from a message's stored ref_msg JSON."""
     if not ref_msg_raw:
@@ -477,6 +570,7 @@ def build_chatlab_header(conv_id: str, conv_name: str | None, conv_type: int,
             "version": CHATLAB_FORMAT_VERSION,
             "exportedAt": int(time.time()) if exported_at is None else exported_at,
             "generator": CHATLAB_GENERATOR,
+            "extensions": ["message-presentation-v1"],
         },
         "meta": {
             "name": conv_display_name(conv_name, conv_type),
@@ -551,6 +645,9 @@ def build_chatlab_message(msg, conn, media_dir: str, *, users_map: dict,
     if (cj or {}).get("itemId") and not (cj or {}).get("related_share_video"):
         previous_shares[str(cj["itemId"])] = msg["msg_id"]
 
+    presentation = _build_presentation(msg, cj, media_dir, content, chatlab_type, stats)
+    if presentation:
+        chatlab_msg["presentation"] = presentation
     return chatlab_msg, stats
 
 

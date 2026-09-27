@@ -130,6 +130,8 @@ def test_images_are_labels_not_data_urls(temp_db, monkeypatch):
     conn.close()
     body = client.get(f"/api/v1/sessions/{CONV}/messages", params={"since": 0}).json()
     img = next(m for m in body["messages"] if m["platformMessageId"] == "srv_img")
+    presentation = img.pop("presentation")
+    assert presentation["media"] == [{"kind": "image", "src": "https://cdn/pic.jpg", "label": "[图片]"}]
     assert img == {"sender": "111", "accountName": "冬季", "timestamp": T0 + 2,
                    "type": 1, "content": "[图片]", "platformMessageId": "srv_img"}
 
